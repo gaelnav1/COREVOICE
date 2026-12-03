@@ -1,0 +1,3 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {serial,iso,time,cleanTask,checkDate} from '../lib/core.mjs';
+test('fecha y hora',()=>{assert.equal(iso(serial('2026-12-03')),'2026-12-03');assert.equal(time(.75),'18:00');assert.throws(()=>checkDate('2026-02-31'));});
+test('validación de cierre',()=>{assert.throws(()=>cleanTask({id:'SP10',status:'HECHO',validation:'PASS'}));assert.throws(()=>cleanTask({id:'SP15',status:'HECHO',validation:'PASS'}));assert.deepEqual(cleanTask({id:'SP10',status:'HECHO',validation:'PASS',evidence:'archivo',closed:'18:00',quantity:2}),['HECHO',2,'archivo','',.75,'PASS']);});
