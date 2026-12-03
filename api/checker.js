@@ -1,4 +1,14 @@
-import {authenticate} from '../lib/identity.mjs';
-import {session,sameOrigin,can} from '../lib/session.mjs';
-import {today,checkDate,getTasks,cleanTask,sheets} from '../lib/core.mjs';
-export default async function handler(req,res){res.setHeader('Cache-Control','no-store');const actor=await authenticate(req).catch(()=>null)||session(req);if(!actor)return res.status(401).json({error:'Acceso no autorizado'});if(!can(actor,req.method==='GET'?'checker:ag3:read':'checker:ag3:write'))return res.status(403).json({error:'Permiso insuficiente'});try{if(req.method==='GET'){let date=checkDate(req.query.date||today());return res.json({date,today:today(),tasks:await getTasks(date)});}if(req.method!=='POST')return res.status(405).json({error:'Método no permitido'});if(actor.kind!=='service'&&!sameOrigin(req))return res.status(403).json({error:'Origen no permitido'});if(!String(req.headers['content-type']||'').startsWith('application/json'))return res.status(415).json({error:'JSON requerido'});const {date,tasks}=req.body||{};checkDate(date);if(date!==today())return res.status(400).json({error:'Solo se puede editar la jornada actual'});if(!Array.isArray(tasks)||tasks.length<1||tasks.length>5||new Set(tasks.map(t=>t?.id)).size!==tasks.length)return res.status(400).json({error:'Actividades inválidas'});let updates;try{updates=tasks.map(t=>({id:t.id,values:cleanTask(t)}));}catch(e){return res.status(400).json({error:e.message});}const existing=await getTasks(date);const data=updates.map(u=>{const match=existing.find(t=>t.id===u.id);if(!match)throw Error('Actividad no registrada en esta jornada');return {range:'AGENTE_3_DIARIO!G'+match.row+':L'+match.row,values:[u.values]};});await sheets('/values:batchUpdate',{valueInputOption:'RAW',data});return res.json({date,today:today(),tasks:await getTasks(date)});}catch(e){console.error('checker',e.message);return res.status(500).json({error:'No se pudo completar la operación. Revisa la conexión o configuración.'});}}
+const bridge='https://corevoice-bridge.vercel.app';
+export default async function handler(req,res){
+ res.setHeader('Cache-Control','no-store');
+ if(!['GET','POST'].includes(req.method))return res.status(405).end();
+ const t=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('__Host-corevoice-employee='))?.slice('__Host-corevoice-employee='.length)||'';
+ if(!/^cv_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}$/.test(t))return res.status(401).json({error:'Inicia sesión con tu clave COREVOICE'});
+ if(req.method==='POST'&&(req.headers.origin!=='https://'+req.headers.host||!String(req.headers['content-type']||'').startsWith('application/json')))return res.status(403).json({error:'Origen no permitido'});
+ try{
+  const url=new URL(bridge+'/api/checker');
+  if(req.method==='GET'&&typeof req.query?.date==='string')url.searchParams.set('date',req.query.date);
+  const r=await fetch(url,{method:req.method,headers:{Authorization:'Bearer '+t,...(req.method==='POST'?{'Content-Type':'application/json'}:{})},...(req.method==='POST'?{body:JSON.stringify(req.body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+  return res.status(r.status).json(await r.json());
+ }catch{return res.status(503).json({error:'COREVOICE BRIDGE no disponible'});}
+}
