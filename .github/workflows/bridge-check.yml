@@ -1,0 +1,31 @@
+name: COREVOICE bridge check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bridge-check.yml']
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify central database without exposing credentials
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_ID: ${{ vars.SPREADSHEET_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createSign} from 'node:crypto';
+          const key=JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+          const enc=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+          const now=Math.floor(Date.now()/1000);
+          const msg=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:key.client_email,scope:'https://www.googleapis.com/auth/spreadsheets',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+600});
+          const assertion=msg+'.'+createSign('RSA-SHA256').update(msg).sign(key.private_key,'base64url');
+          const auth=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+          if(!auth.ok)throw Error('Google authorization failed: '+auth.status);
+          const {access_token}=await auth.json();
+          const r=await fetch('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(process.env.SPREADSHEET_ID)+'?fields=properties.title',{headers:{Authorization:'Bearer '+access_token}});
+          if(!r.ok)throw Error('Database connection failed: '+r.status);
+          console.log('COREVOICE bridge connection verified: HTTP '+r.status);
+          JS
